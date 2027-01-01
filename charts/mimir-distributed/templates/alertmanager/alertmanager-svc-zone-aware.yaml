@@ -1,0 +1,43 @@
+{{- if .Values.alertmanager.enabled -}}
+{{- /* When zone-aware replication is enabled without migration, the loop over the zone-aware replication map in alertmanager-svc.yaml only renders
+per-zone services and no plain `mimir-alertmanager` service. The ingress and other components reference the plain service name, so render a regular
+ClusterIP service that selects the alertmanager pods of every zone. When zone-awareness is disabled, or while the migration to zone-aware replication
+is in progress, alertmanager-svc.yaml already renders the plain service and this template must not create a duplicate. */ -}}
+{{- if and .Values.alertmanager.zoneAwareReplication.enabled (not .Values.alertmanager.zoneAwareReplication.migration.enabled) -}}
+{{- $args := dict "ctx" . "component" "alertmanager" "memberlist" true -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "mimir.resourceName" $args }}
+  labels:
+    {{- include "mimir.labels" $args | nindent 4 }}
+    # The per-zone services already expose the alertmanager pods for scraping; scraping this one too would produce duplicate metrics.
+    prometheus.io/service-monitor: "false"
+    {{- with .Values.alertmanager.service.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  annotations:
+    {{- toYaml .Values.alertmanager.service.annotations | nindent 4 }}
+  namespace: {{ .Release.Namespace | quote }}
+spec:
+  type: {{ .Values.alertmanager.service.type }}
+  {{- if semverCompare ">= 1.22-0" (include "mimir.kubeVersion" .) }}
+  internalTrafficPolicy: {{ .Values.alertmanager.service.internalTrafficPolicy }}
+  {{- end }}
+  ports:
+    - port: {{ include "mimir.serverHttpListenPort" . }}
+      protocol: TCP
+      name: http-metrics
+      targetPort: http-metrics
+    - port: {{ include "mimir.serverGrpcListenPort" . }}
+      protocol: TCP
+      name: grpc
+      targetPort: grpc
+    {{- if .Values.alertmanager.service.extraPorts }}
+    {{- toYaml .Values.alertmanager.service.extraPorts | nindent 4 }}
+    {{- end }}
+  selector:
+    {{- /* No zone label: select the alertmanager pods of every zone. */ -}}
+    {{- include "mimir.selectorLabels" $args | nindent 4 }}
+{{- end -}}
+{{- end -}}

@@ -1,0 +1,66 @@
+suite: test alertmanager services
+templates:
+  - alertmanager/alertmanager-svc.yaml
+  - alertmanager/alertmanager-svc-zone-aware.yaml
+  - alertmanager/alertmanager-svc-headless.yaml
+set:
+  alertmanager.enabled: true
+tests:
+  - it: creates a plain ClusterIP service selecting all zones when zone-aware replication is enabled
+    set:
+      alertmanager.zoneAwareReplication.enabled: true
+      alertmanager.zoneAwareReplication.zones:
+        - name: zone-a
+        - name: zone-b
+        - name: zone-c
+    asserts:
+      - hasDocuments:
+          count: 1
+        template: alertmanager/alertmanager-svc-zone-aware.yaml
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-mimir-alertmanager
+        template: alertmanager/alertmanager-svc-zone-aware.yaml
+      - equal:
+          path: spec.selector
+          value:
+            app.kubernetes.io/name: mimir
+            app.kubernetes.io/instance: RELEASE-NAME
+            app.kubernetes.io/component: alertmanager
+        template: alertmanager/alertmanager-svc-zone-aware.yaml
+      - equal:
+          path: spec.type
+          value: ClusterIP
+        template: alertmanager/alertmanager-svc-zone-aware.yaml
+      - exists:
+          path: metadata.labels["prometheus.io/service-monitor"]
+        template: alertmanager/alertmanager-svc-zone-aware.yaml
+
+  - it: does not duplicate the plain service while the zone-aware migration is in progress
+    set:
+      alertmanager.zoneAwareReplication.enabled: true
+      alertmanager.zoneAwareReplication.migration.enabled: true
+      alertmanager.zoneAwareReplication.migration.writePath: true
+      alertmanager.zoneAwareReplication.zones:
+        - name: zone-a
+        - name: zone-b
+        - name: zone-c
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: alertmanager/alertmanager-svc-zone-aware.yaml
+      - hasDocuments:
+          # 3 per-zone services plus the zone-less (plain) one rendered by alertmanager-svc.yaml.
+          count: 4
+        template: alertmanager/alertmanager-svc.yaml
+
+  - it: does not create an extra service when zone-aware replication is disabled
+    set:
+      alertmanager.zoneAwareReplication.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: alertmanager/alertmanager-svc-zone-aware.yaml
+      - hasDocuments:
+          count: 1
+        template: alertmanager/alertmanager-svc.yaml
